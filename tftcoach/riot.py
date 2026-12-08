@@ -69,17 +69,40 @@ class RiotClient:
         raise RiotError("Pas de réponse de l'API Riot. Vérifie ta connexion.")
 
     # ----------------------------------------------------------- endpoints
-    def top_players(self, platform: str, limit: int) -> list[str]:
+    APEX_TIERS = (("challenger", "Challenger"), ("grandmaster", "Grand Maître"),
+                  ("master", "Maître"))
+    DIVISION_TIERS = (("DIAMOND", "Diamant"), ("EMERALD", "Émeraude"), ("PLATINUM", "Platine"))
+
+    def top_players(self, platform: str, limit: int) -> tuple[list[str], str]:
+        """Les `limit` meilleurs joueurs du classement, en descendant les rangs autant que
+        nécessaire (en début de set, il n'y a presque personne en Challenger).
+        Retourne aussi le rang le plus bas atteint."""
+        base = f"https://{platform}.api.riotgames.com/tft/league/v1"
         puuids: list[str] = []
-        for tier in ("challenger", "grandmaster"):
-            data = self.get(f"https://{platform}.api.riotgames.com/tft/league/v1/{tier}"
-                            "?queue=RANKED_TFT")
+        lowest = ""
+        for tier, label in self.APEX_TIERS:
+            data = self.get(f"{base}/{tier}?queue=RANKED_TFT")
             entries = sorted(data.get("entries", []),
                              key=lambda e: e.get("leaguePoints", 0), reverse=True)
-            puuids += [e["puuid"] for e in entries if e.get("puuid")]
+            new = [e["puuid"] for e in entries if e.get("puuid")]
+            if new:
+                puuids += new
+                lowest = label
             if len(puuids) >= limit:
-                break
-        return puuids[:limit]
+                return puuids[:limit], lowest
+        for tier, label in self.DIVISION_TIERS:
+            for division in ("I", "II", "III", "IV"):
+                for page in range(1, 6):
+                    entries = self.get(f"{base}/entries/{tier}/{division}"
+                                       f"?queue=RANKED_TFT&page={page}")
+                    if not entries:
+                        break
+                    entries.sort(key=lambda e: e.get("leaguePoints", 0), reverse=True)
+                    puuids += [e["puuid"] for e in entries if e.get("puuid")]
+                    lowest = f"{label} {division}"
+                    if len(puuids) >= limit:
+                        return puuids[:limit], lowest
+        return puuids[:limit], lowest
 
     def match_ids(self, region: str, puuid: str, count: int) -> list[str]:
         q = urllib.parse.urlencode({"count": count})

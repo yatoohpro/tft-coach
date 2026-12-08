@@ -21,7 +21,7 @@ DEFAULTS = {
     "api_key": "",
     "riot_id": "",
     "server": "EUW",
-    "players": 60,
+    "players": 100,
     "matches": 400,
     "coach_games": 10,
     "overlay_geometry": "",

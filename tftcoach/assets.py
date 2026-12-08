@@ -1,9 +1,12 @@
 """Noms français et icônes des champions, objets, augments et synergies.
 
-Les données viennent de CommunityDragon (extraction des fichiers du jeu). On en garde
-un index compact (assets.json) et les icônes utilisées, en cache dans le dossier de l'appli.
+Sources :
+- Data Dragon (officiel Riot) : le set en cours, avec exactement les identifiants des parties ;
+- CommunityDragon : les anciens sets, en secours.
+On en garde un index compact (assets.json) et les icônes utilisées, en cache.
 """
 
+import hashlib
 import json
 import re
 import urllib.request
@@ -12,7 +15,10 @@ from pathlib import Path
 
 from . import paths
 
+DDRAGON = "https://ddragon.leagueoflegends.com"
+DDRAGON_FILES = ("tft-champion", "tft-trait", "tft-item", "tft-augments")
 CDRAGON_JSON = "https://raw.communitydragon.org/latest/cdragon/tft/fr_fr.json"
+INDEX_VERSION = 3  # à augmenter si le format d'assets.json change
 CDRAGON_GAME = "https://raw.communitydragon.org/latest/game/"
 INDEX_FILE = paths.APP_DIR / "assets.json"
 ICON_DIR = paths.APP_DIR / "icons"
@@ -52,8 +58,8 @@ def _load() -> dict:
             _index = json.loads(INDEX_FILE.read_text(encoding="utf-8"))
         except (FileNotFoundError, json.JSONDecodeError):
             _index = {}
-        if "entries" not in _index:  # fichier absent ou ancien format
-            _index = {"entries": {}, "alias": {}}
+        if _index.get("version") != INDEX_VERSION:  # absent ou ancien format
+            _index = {"version": INDEX_VERSION, "entries": {}, "alias": {}}
     return _index
 
 
@@ -99,13 +105,19 @@ def _get(url: str, timeout: int = 60) -> bytes:
         return resp.read()
 
 
-def _icon_path(p: str | None) -> str | None:
+def _cdragon_url(p: str | None) -> str | None:
     if not p:
         return None
-    return re.sub(r"\.(tex|dds)$", ".png", p.lower())
+    return CDRAGON_GAME + re.sub(r"\.(tex|dds)$", ".png", p.lower())
 
 
-def build_index(data: dict) -> dict:
+def _set_number(api: str) -> int:
+    m = re.match(r"^TFT(\d+)_", api) or re.match(r"^DA_(\d+)_", api) \
+        or re.match(r"^DA_\D+?(\d+)(?:_|$)", api)
+    return int(m.group(1)) if m else 0
+
+
+def entries_from_cdragon(data: dict) -> dict:
     idx: dict[str, dict] = {}
     sets = list(data.get("sets", {}).values()) + list(data.get("setData", []))
     for s in sets:
@@ -117,50 +129,91 @@ def build_index(data: dict) -> dict:
                 continue  # garder la version « jouable » (avec synergies)
             idx[api] = {"kind": "unit", "name": c.get("name") or clean(api),
                         "cost": c.get("cost"),
-                        "icon": _icon_path(c.get("tileIcon") or c.get("squareIcon"))}
+                        "url": _cdragon_url(c.get("tileIcon") or c.get("squareIcon"))}
         for t in s.get("traits", []):
             if t.get("apiName"):
                 idx[t["apiName"]] = {"kind": "trait", "name": t.get("name") or clean(t["apiName"]),
-                                     "icon": _icon_path(t.get("icon"))}
+                                     "url": _cdragon_url(t.get("icon"))}
     for it in data.get("items", []):
         api = it.get("apiName")
         if api:
             idx[api] = {"kind": "augment" if it.get("isAugment") else "item",
-                        "name": it.get("name") or clean(api), "icon": _icon_path(it.get("icon"))}
+                        "name": it.get("name") or clean(api), "url": _cdragon_url(it.get("icon"))}
+    return idx
+
+
+def entries_from_ddragon(files: dict[str, dict], version: str) -> dict:
+    kinds = {"tft-champion": "unit", "tft-trait": "trait", "tft-item": "item",
+             "tft-augments": "augment"}
+    idx: dict[str, dict] = {}
+    for fname, data in files.items():
+        for v in (data or {}).get("data", {}).values():
+            api = v.get("id")
+            if not api:
+                continue
+            img = v.get("image") or {}
+            file = img.get("icon") or img.get("full")
+            url = f"{DDRAGON}/cdn/{version}/img/{img.get('group', fname)}/{file}" if file else None
+            e = {"kind": kinds[fname], "name": v.get("name") or clean(api), "url": url}
+            if fname == "tft-champion":
+                e["cost"] = v.get("tier")
+            idx[api] = e
+    return idx
+
+
+def build_index(cdragon: dict | None = None, ddragon: dict | None = None,
+                ddragon_version: str = "") -> dict:
+    """Fusionne les deux sources : Data Dragon (set en cours) l'emporte sur CommunityDragon."""
+    idx = entries_from_cdragon(cdragon or {})
+    idx.update(entries_from_ddragon(ddragon or {}, ddragon_version))
 
     # alias : nom sans préfixe -> identifiant du set le plus récent (champions et synergies)
-    def set_number(api):
-        m = re.match(r"^TFT(\d+)_", api)
-        return int(m.group(1)) if m else 0
-
     alias: dict[str, str] = {}
     for api, e in idx.items():
-        if e["kind"] not in ("unit", "trait") or not e.get("icon"):
+        if e["kind"] not in ("unit", "trait") or not e.get("url"):
             continue
         k = base_key(api)
-        if k not in alias or set_number(api) > set_number(alias[k]):
+        if k not in alias or _set_number(api) > _set_number(alias[k]):
             alias[k] = api
-    return {"entries": idx, "alias": alias}
+    return {"version": INDEX_VERSION, "entries": idx, "alias": alias}
 
 
 def update_index(progress=lambda msg: None) -> None:
-    progress("Téléchargement des noms et icônes du jeu (CommunityDragon)…")
-    data = json.loads(_get(CDRAGON_JSON, timeout=180).decode("utf-8"))
-    idx = build_index(data)
+    progress("Téléchargement des noms et icônes du jeu (Data Dragon)…")
+    dd, version, errors = {}, "", []
+    try:
+        version = json.loads(_get(f"{DDRAGON}/api/versions.json", 30))[0]
+        for f in DDRAGON_FILES:
+            dd[f] = json.loads(_get(f"{DDRAGON}/cdn/{version}/data/fr_FR/{f}.json", 60))
+    except Exception as e:
+        errors.append(f"Data Dragon : {type(e).__name__}")
+    progress("Téléchargement des anciens sets (CommunityDragon)…")
+    cd = None
+    try:
+        cd = json.loads(_get(CDRAGON_JSON, timeout=180).decode("utf-8"))
+    except Exception as e:
+        errors.append(f"CommunityDragon : {type(e).__name__}")
+    if not dd and cd is None:
+        raise RuntimeError("Noms et icônes indisponibles (" + ", ".join(errors) + ").")
+    idx = build_index(cd, dd, version)
     INDEX_FILE.parent.mkdir(parents=True, exist_ok=True)
     INDEX_FILE.write_text(json.dumps(idx, ensure_ascii=False), encoding="utf-8")
     reload()
 
 
 def icon_file(api: str) -> Path:
-    return ICON_DIR / (re.sub(r"[^A-Za-z0-9_.-]", "_", api) + ".png")
+    """Le nom du fichier dépend de l'adresse de l'image : si la source change
+    (nouveau set, meilleure icône), l'ancienne image en cache n'est plus utilisée."""
+    i = info(api)
+    tag = hashlib.sha1(i["url"].encode()).hexdigest()[:8] if i and i.get("url") else "none"
+    return ICON_DIR / f"{re.sub(r'[^A-Za-z0-9_.-]', '_', api)}-{tag}.png"
 
 
 def missing_icons(apis) -> list[str]:
     out = []
     for api in set(apis):
         i = info(api)
-        if i and i.get("icon") and not icon_file(api).exists():
+        if i and i.get("url") and not icon_file(api).exists():
             out.append(api)
     return out
 
@@ -173,7 +226,7 @@ def download_icons(apis, progress=lambda done, total: None) -> int:
 
     def fetch(api):
         try:
-            icon_file(api).write_bytes(_get(CDRAGON_GAME + info(api)["icon"], timeout=30))
+            icon_file(api).write_bytes(_get(info(api)["url"], timeout=30))
             return True
         except Exception:  # icône absente : l'interface affichera un remplaçant
             return False

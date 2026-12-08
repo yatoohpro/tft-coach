@@ -21,8 +21,13 @@ class StatsTest(unittest.TestCase):
         names = [c["name"] for c in self.meta["comps"]]
         self.assertEqual(len(names), 3)
         self.assertEqual(names[0], "Sniper – Jinx")  # la compo la plus forte est en tête
-        places = [c["avg_place"] for c in self.meta["comps"]]
-        self.assertEqual(places, sorted(places))
+        scores = [c["score"] for c in self.meta["comps"]]
+        self.assertEqual(scores, sorted(scores))
+
+    def test_small_samples_are_not_overrated(self):
+        lucky = stats.confidence_score([2] * 6)          # 6 parties à 2,0
+        solid = stats.confidence_score([3, 4] * 20)      # 40 parties à 3,5
+        self.assertLess(solid, lucky)
 
     def test_comp_details(self):
         jinx = self.meta["comps"][0]
@@ -56,15 +61,31 @@ class AssetsTest(unittest.TestCase):
                       {"apiName": "TFT_Augment_Ascension", "name": "Ascension",
                        "icon": "assets/augments/asc.tex", "isAugment": True}],
         }
-        built = assets.build_index(data)
+        built = assets.build_index(cdragon=data)
         idx = built["entries"]
         self.assertEqual(built["alias"]["jinx"], "TFT16_Jinx")
         self.assertEqual(idx["TFT16_Jinx"]["name"], "Jinx")  # la version jouable est gardée
-        self.assertEqual(idx["TFT16_Jinx"]["icon"],
+        self.assertEqual(idx["TFT16_Jinx"]["url"], assets.CDRAGON_GAME +
                          "assets/characters/tft16_jinx/hud/tft16_jinx_square.png")
         self.assertEqual(idx["TFT_Item_InfinityEdge"]["kind"], "item")
         self.assertEqual(idx["TFT_Augment_Ascension"]["kind"], "augment")
         self.assertEqual(idx["TFT16_Sniper"]["name"], "Tireur d'élite")
+
+    def test_ddragon_wins_for_current_set(self):
+        cd = {"sets": {"17": {"champions": [{"apiName": "TFT17_Ahri", "name": "Ahri (ancien)",
+                                             "cost": 2, "traits": ["X"],
+                                             "tileIcon": "assets/old_ahri.tex"}],
+                              "traits": []}}, "items": []}
+        dd = {"tft-champion": {"data": {"x": {"id": "DA_19_Ahri", "name": "Ahri", "tier": 4,
+                                              "image": {"full": "DA_19_Ahri_Splash.png",
+                                                        "icon": "DA_19_Ahri.png",
+                                                        "group": "tft-champion"}}}}}
+        built = assets.build_index(cdragon=cd, ddragon=dd, ddragon_version="16.23.1")
+        e = built["entries"]["DA_19_Ahri"]
+        self.assertEqual(e["cost"], 4)
+        self.assertEqual(e["url"], "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/"
+                                   "tft-champion/DA_19_Ahri.png")
+        self.assertEqual(built["alias"]["ahri"], "DA_19_Ahri")  # le set 19 passe avant le 17
 
     def test_fallback_names(self):
         self.assertEqual(assets.name("TFT16_Inconnu"), "Inconnu")

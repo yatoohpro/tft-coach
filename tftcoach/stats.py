@@ -10,8 +10,9 @@ from .assets import clean  # noqa: F401  (réexporté pour compatibilité)
 from .riot import RiotClient
 
 RANKED_QUEUE_ID = 1100
-MIN_GAMES_PER_COMP = 8
-META_VERSION = 2  # à augmenter si le format de comps.json change
+MIN_GAMES_PER_COMP = 6
+PRIOR_GAMES = 20  # poids du « placement moyen par défaut » (4,5) dans le score de classement
+META_VERSION = 3  # à augmenter si le format de comps.json change
 
 
 def main_trait(traits: list[dict]) -> str | None:
@@ -100,10 +101,12 @@ def analyse(matches: list[dict]) -> dict:
 
         levels = [b["level"] for b in boards if b.get("level")]
         avg_place = sum(places) / n
+        score = confidence_score(places)
         comps.append({
             "key": [trait, carry_id],
             "name": f"{clean(trait)} – {clean(carry_id)}",
-            "tier": tier_letter(avg_place),
+            "tier": tier_letter(score),
+            "score": round(score, 3),
             "games": n,
             "avg_place": round(avg_place, 2),
             "top4": round(sum(p <= 4 for p in places) / n * 100, 1),
@@ -116,7 +119,7 @@ def analyse(matches: list[dict]) -> dict:
                          for a, avg, g in augs[:5]],
         })
 
-    comps.sort(key=lambda c: c["avg_place"])
+    comps.sort(key=lambda c: c["score"])
     return {
         "version": META_VERSION,
         "generated_at": time.strftime("%Y-%m-%d %H:%M"),
@@ -128,12 +131,18 @@ def analyse(matches: list[dict]) -> dict:
     }
 
 
+def confidence_score(places: list[int]) -> float:
+    """Placement moyen « prudent » : avec peu de parties, il reste proche de 4,5.
+    Ainsi une compo vue 6 fois à 2,3 ne passe pas devant une compo vue 40 fois à 3,6."""
+    return (sum(places) + 4.5 * PRIOR_GAMES) / (len(places) + PRIOR_GAMES)
+
+
 def tier_letter(avg_place: float) -> str:
-    if avg_place <= 3.9:
+    if avg_place <= 3.75:
         return "S"
-    if avg_place <= 4.2:
+    if avg_place <= 4.1:
         return "A"
-    if avg_place <= 4.5:
+    if avg_place <= 4.4:
         return "B"
     return "C"
 
@@ -152,11 +161,14 @@ def load_cached(cache_dir: Path) -> list[dict]:
     return out
 
 
-def rebuild_meta(cache_dir: Path = paths.META_CACHE, out_file: Path = paths.META_FILE) -> dict:
+def rebuild_meta(cache_dir: Path = paths.META_CACHE, out_file: Path = paths.META_FILE,
+                 ladder: dict | None = None) -> dict:
     matches = load_cached(cache_dir)
     if not matches:
         raise ValueError("Aucune partie classée téléchargée.")
     result = analyse(matches)
+    if ladder:
+        result["ladder"] = ladder
     out_file.parent.mkdir(parents=True, exist_ok=True)
     out_file.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
     return result
@@ -166,7 +178,9 @@ def update_meta(client: RiotClient, platform: str, region: str, players: int,
                 max_matches: int, per_player: int = 20, progress=lambda msg, frac: None) -> dict:
     """Télécharge les parties du haut du classement puis recalcule les stats."""
     progress("Récupération du haut du classement…", 0.0)
-    puuids = client.top_players(platform, players)
+    puuids, lowest = client.top_players(platform, players)
+    if not puuids:
+        raise ValueError("Personne n'est encore classé sur ce serveur.")
     ids: list[str] = []
     for i, puuid in enumerate(puuids, 1):
         for mid in client.match_ids(region, puuid, per_player):
@@ -184,7 +198,7 @@ def update_meta(client: RiotClient, platform: str, region: str, players: int,
             continue
         progress(f"Téléchargement des parties : {i}/{len(ids)}", 0.15 + 0.7 * i / len(ids))
     progress("Calcul des stats…", 0.85)
-    meta = rebuild_meta()
+    meta = rebuild_meta(ladder={"players": len(puuids), "lowest": lowest})
     refresh_assets(meta, progress)
     progress("Terminé.", 1.0)
     return meta

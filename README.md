@@ -5,7 +5,8 @@
 Application Windows pour Teamfight Tactics, en trois onglets :
 
 - **Compos méta** : les meilleures compos du patch, calculées à partir des parties classées
-  Challenger et Grandmaster. Pour chaque compo : placement moyen, % de top 4, % de victoire,
+  des meilleurs joueurs du serveur (Challenger, Grand Maître, Maître, puis Diamant… si besoin,
+  par exemple en début de set). Pour chaque compo : placement moyen, % de top 4, % de victoire,
   carry et ses objets, champions clés, synergies, niveau final moyen et meilleurs augments.
   Le bouton **Ouvrir l'overlay en jeu** ouvre une petite fenêtre toujours au premier plan.
 - **Coach après-partie** : analyse tes dernières parties classées et te dit ce qui aurait pu
@@ -82,16 +83,18 @@ L'exécutable est alors attaché automatiquement à une nouvelle release.
 
 - **Augments** : l'API Riot ne renvoie plus les augments dans les parties récentes.
   Les sections d'augments n'apparaissent donc que si Riot fournit cette donnée.
-- **Nouveau set** : les noms et icônes viennent de [CommunityDragon](https://communitydragon.org),
-  qui est mis à jour quelques jours après chaque set. En attendant, l'application reprend
-  le portrait d'un champion déjà vu dans un ancien set, ou affiche un nom lisible
-  et une pastille avec son initiale.
+- **Noms et icônes** : ils viennent de Data Dragon, la source officielle de Riot, et de
+  [CommunityDragon](https://communitydragon.org) pour les anciens sets.
 
 ## Comment les compos sont regroupées
 
-Chaque plateau final est classé par sa synergie principale (le palier actif le plus élevé)
-et son carry (le champion qui porte le plus d'objets). Une compo n'apparaît qu'à partir de
-8 parties.
+Chaque plateau final est classé par sa synergie principale (le palier actif le plus élevé,
+hors synergies uniques à un champion) et son carry (le champion qui porte le plus d'objets).
+Une compo n'apparaît qu'à partir de 6 parties.
+
+Le classement (et le rang S/A/B/C) utilise un placement moyen « prudent » : avec peu de
+parties, il est ramené vers 4,5. Une compo vue 6 fois avec de la chance ne passe donc pas
+devant une compo solide vue 80 fois. Le placement affiché reste la vraie moyenne.
 
 ## Mentions légales
 

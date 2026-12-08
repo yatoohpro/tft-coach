@@ -321,9 +321,12 @@ class MetaTab(tk.Frame):
 
     def refresh(self, meta):
         if meta:
-            self.info.config(text=f"Set {meta.get('set')}  ·  {meta.get('matches')} parties "
-                                  f"Challenger / Grand Maître  ·  mis à jour le "
-                                  f"{meta.get('generated_at')}")
+            lad = meta.get("ladder") or {}
+            who = (f"des {lad['players']} meilleurs joueurs (jusqu'à {lad['lowest']})"
+                   if lad.get("lowest") else "de haut niveau")
+            self.info.config(text=f"Set {meta.get('set')}  ·  {len(meta.get('comps', []))} compos  ·  "
+                                  f"{meta.get('matches')} parties {who}  ·  "
+                                  f"mis à jour le {meta.get('generated_at')}")
         else:
             self.info.config(text="Aucune stat pour l'instant.")
         self.list.render()
@@ -559,15 +562,17 @@ class SettingsTab(tk.Frame):
         row.pack(fill="x")
         self.players = tk.IntVar(value=s["players"])
         self.matches = tk.IntVar(value=s["matches"])
-        for text, var, lo, hi, step in (("Joueurs Challenger / GM", self.players, 10, 300, 10),
+        for text, var, lo, hi, step in (("Meilleurs joueurs", self.players, 10, 500, 10),
                                         ("Parties max", self.matches, 50, 2000, 50)):
             label(row, text, "body").pack(side="left")
             tk.Spinbox(row, from_=lo, to=hi, increment=step, textvariable=var, width=5,
                        bg=T.BG, fg=T.FG, relief="flat", buttonbackground=T.CARD,
                        font=FONTS["body"], insertbackground=T.FG).pack(
                 side="left", padx=(S(6), S(20)), ipady=S(2))
-        label(c, "Environ 10 minutes pour 400 parties (limite de l'API). Les parties déjà "
-                 "téléchargées sont gardées.", "small", T.MUTED, anchor="w").pack(
+        label(c, "En partant du haut du classement (Challenger, puis Grand Maître, Maître, "
+                 "Diamant… si besoin). Environ 10 minutes pour 400 parties (limite de l'API) ; "
+                 "les parties déjà téléchargées sont gardées.", "small", T.MUTED, anchor="w",
+              justify="left", wraplength=S(620)).pack(
             fill="x", pady=(S(6), 0))
         btns = tk.Frame(c, bg=T.CARD)
         btns.pack(fill="x", pady=(S(10), 0))
