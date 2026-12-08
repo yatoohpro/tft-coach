@@ -1,3 +1,3 @@
-"""TFT Coach : compos méta, overlay en jeu et coach d'après-partie."""
+﻿"""TFT Coach : compos mÃ©ta, overlay en jeu et coach d'aprÃ¨s-partie."""
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"

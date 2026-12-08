@@ -8,6 +8,9 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+# Sans User-Agent, Cloudflare (devant l'API Riot) bloque Python avec « error code: 1010 ».
+USER_AGENT = "TFTCoach (application de bureau)"
+
 
 class RiotError(Exception):
     pass
@@ -38,7 +41,8 @@ class RiotClient:
     def get(self, url: str):
         for attempt in range(5):
             self._throttle()
-            req = urllib.request.Request(url, headers={"X-Riot-Token": self.key})
+            req = urllib.request.Request(url, headers={"X-Riot-Token": self.key,
+                                                       "User-Agent": USER_AGENT})
             try:
                 with urllib.request.urlopen(req, timeout=20) as resp:
                     return json.loads(resp.read().decode("utf-8"))
@@ -52,6 +56,9 @@ class RiotClient:
                     time.sleep(2 * (attempt + 1))
                     continue
                 if e.code in (401, 403):
+                    body = e.read(200).decode("utf-8", "replace")
+                    if "error code" in body:  # page Cloudflare, pas une réponse de Riot
+                        raise RiotError(f"Requête bloquée avant d'atteindre Riot ({body.strip()}).")
                     raise RiotError("Clé API refusée. Les clés de développement expirent "
                                     "toutes les 24 h : régénère-la sur developer.riotgames.com.")
                 if e.code == 404:
