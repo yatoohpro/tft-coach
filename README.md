@@ -1,5 +1,7 @@
 # TFT Coach
 
+<img src="tftcoach/resources/logo.png" width="72" align="right" alt="">
+
 Application Windows pour Teamfight Tactics, en trois onglets :
 
 - **Compos méta** : les meilleures compos du patch, calculées à partir des parties classées
@@ -10,6 +12,12 @@ Application Windows pour Teamfight Tactics, en trois onglets :
   être mieux (compo, objets, étoiles du carry, champions manquants, niveau, or, augments).
   Le bouton 🔊 lit le résumé à voix haute.
 - **Paramètres** : clé API Riot, serveur, mise à jour des stats.
+
+Les champions, objets et synergies s'affichent avec leurs icônes et leurs noms en français.
+
+| Compos méta | Coach après-partie |
+|---|---|
+| ![Compos méta](docs/apercu-compos.png) | ![Coach](docs/apercu-coach.png) |
 
 L'application **ne lit pas le jeu**. L'overlay affiche seulement des stats calculées avant
 la partie, ce qui correspond à ce que la politique TFT de Riot autorise. Les règles de Riot
@@ -38,27 +46,49 @@ Les réglages et les données sont dans `%APPDATA%\TFTCoach`.
 
 ## Développement
 
-Python 3.11 ou plus récent, sans dépendance pour faire tourner l'application.
+Python 3.11 ou plus récent.
 
 ```
-python main.py                 # lancer l'application
-python -m unittest -v          # tests
-pip install -r requirements-dev.txt
-python -m PyInstaller --onefile --windowed --name TFTCoach main.py   # construire l'exe
+pip install -r requirements-dev.txt   # Pillow (icônes) et PyInstaller
+python main.py                        # lancer l'application
+python -m unittest -v                 # tests
+python tools/make_logo.py             # régénérer le logo et l'icône
+```
+
+Construire l'exécutable (même commande que GitHub Actions) :
+
+```
+python -m PyInstaller --onefile --windowed --name TFTCoach --icon tftcoach/resources/tftcoach.ico --add-data "tftcoach/resources;tftcoach/resources" main.py
 ```
 
 À chaque push, GitHub Actions lance les tests et construit `TFTCoach.exe`
 (téléchargeable dans l'onglet Actions). Pour publier une version :
 
 ```
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 L'exécutable est alors attaché automatiquement à une nouvelle release.
+
+## Limites connues
+
+- **Augments** : l'API Riot ne renvoie plus les augments dans les parties récentes.
+  Les sections d'augments n'apparaissent donc que si Riot fournit cette donnée.
+- **Nouveau set** : les noms et icônes viennent de [CommunityDragon](https://communitydragon.org),
+  qui est mis à jour quelques jours après chaque set. En attendant, l'application reprend
+  le portrait d'un champion déjà vu dans un ancien set, ou affiche un nom lisible
+  et une pastille avec son initiale.
 
 ## Comment les compos sont regroupées
 
 Chaque plateau final est classé par sa synergie principale (le palier actif le plus élevé)
 et son carry (le champion qui porte le plus d'objets). Une compo n'apparaît qu'à partir de
 8 parties.
+
+## Mentions légales
+
+TFT Coach n'est pas approuvé par Riot Games et ne reflète pas les opinions de Riot Games ni de
+quiconque officiellement impliqué dans la production ou la gestion des propriétés de Riot Games.
+Riot Games et toutes les propriétés associées sont des marques commerciales ou déposées de
+Riot Games, Inc.

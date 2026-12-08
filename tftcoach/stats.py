@@ -5,29 +5,20 @@ import json
 import time
 from pathlib import Path
 
-from . import paths
+from . import assets, paths
+from .assets import clean  # noqa: F401  (réexporté pour compatibilité)
 from .riot import RiotClient
 
 RANKED_QUEUE_ID = 1100
 MIN_GAMES_PER_COMP = 8
-
-
-def clean(name: str) -> str:
-    """'TFT14_Jinx' -> 'Jinx', 'TFT_Item_InfinityEdge' -> 'InfinityEdge'."""
-    for prefix in ("TFT_Item_", "TFT_Augment_"):
-        if name.startswith(prefix):
-            return name[len(prefix):]
-    if name.startswith("TFT") and "_" in name:
-        rest = name.split("_", 1)[1]
-        for prefix in ("Item_", "Augment_"):
-            if rest.startswith(prefix):
-                rest = rest[len(prefix):]
-        return rest
-    return name
+META_VERSION = 2  # à augmenter si le format de comps.json change
 
 
 def main_trait(traits: list[dict]) -> str | None:
     active = [t for t in traits if t.get("style", 0) > 0 and t.get("tier_current", 0) > 0]
+    # les synergies à un seul palier (uniques à un champion) ne définissent pas une compo
+    real = [t for t in active if t.get("tier_total", 2) > 1 and "Unique" not in t["name"]]
+    active = real or active
     if not active:
         return None
     best = max(active, key=lambda t: (t.get("style", 0), t.get("num_units", 0)))
@@ -87,7 +78,7 @@ def analyse(matches: list[dict]) -> dict:
         core = [cid for cid, c in unit_count.most_common() if c / n >= 0.5][:9]
 
         def best_items(cid: str) -> list[str]:
-            return [clean(i) for i, _ in unit_items[cid].most_common(3)]
+            return [i for i, _ in unit_items[cid].most_common(3)]
 
         aug_places: dict[str, list[int]] = collections.defaultdict(list)
         for b in boards:
@@ -100,39 +91,51 @@ def analyse(matches: list[dict]) -> dict:
         for b in boards:
             for t in b.get("traits", []):
                 if t.get("style", 0) > 0:
-                    trait_levels[(t["name"], t.get("num_units", 0))] += 1
+                    trait_levels[(t["name"], t.get("num_units", 0), t.get("style", 0))] += 1
         traits = []
-        for (name, num), c in trait_levels.most_common():
-            if c / n >= 0.5 and name not in [t[0] for t in traits]:
-                traits.append((name, num))
+        for (name, num, style), c in trait_levels.most_common():
+            if c / n >= 0.5 and name not in [t["id"] for t in traits]:
+                traits.append({"id": name, "num": num, "style": style})
+        traits.sort(key=lambda t: (-t["style"], -t["num"]))
 
         levels = [b["level"] for b in boards if b.get("level")]
+        avg_place = sum(places) / n
         comps.append({
             "key": [trait, carry_id],
-            "core_ids": core,
-            "avg_level": round(sum(levels) / len(levels), 1) if levels else None,
             "name": f"{clean(trait)} – {clean(carry_id)}",
+            "tier": tier_letter(avg_place),
             "games": n,
-            "avg_place": round(sum(places) / n, 2),
+            "avg_place": round(avg_place, 2),
             "top4": round(sum(p <= 4 for p in places) / n * 100, 1),
             "win": round(sum(p == 1 for p in places) / n * 100, 1),
-            "carry": {"unit": clean(carry_id), "items": best_items(carry_id)},
-            "core_units": [{"unit": clean(c), "items": best_items(c) if c != carry_id else []}
-                           for c in core],
-            "traits": [f"{num} {clean(name)}" for name, num in traits[:6]],
-            "augments": [{"name": clean(a), "avg_place": round(avg, 2), "games": g}
+            "avg_level": round(sum(levels) / len(levels), 1) if levels else None,
+            "carry": {"id": carry_id, "items": best_items(carry_id)},
+            "core": [{"id": c, "items": best_items(c) if c != carry_id else []} for c in core],
+            "traits": traits[:7],
+            "augments": [{"id": a, "avg_place": round(avg, 2), "games": g}
                          for a, avg, g in augs[:5]],
         })
 
     comps.sort(key=lambda c: c["avg_place"])
     return {
+        "version": META_VERSION,
         "generated_at": time.strftime("%Y-%m-%d %H:%M"),
         "set": current_set,
         "matches": len(matches),
         "comps": comps,
-        "augments": {clean(a): {"avg_place": round(sum(pl) / len(pl), 2), "games": len(pl)}
+        "augments": {a: {"avg_place": round(sum(pl) / len(pl), 2), "games": len(pl)}
                      for a, pl in all_augs.items() if len(pl) >= 5},
     }
+
+
+def tier_letter(avg_place: float) -> str:
+    if avg_place <= 3.9:
+        return "S"
+    if avg_place <= 4.2:
+        return "A"
+    if avg_place <= 4.5:
+        return "B"
+    return "C"
 
 
 # ---------------------------------------------------------------- collecte
@@ -160,7 +163,7 @@ def rebuild_meta(cache_dir: Path = paths.META_CACHE, out_file: Path = paths.META
 
 
 def update_meta(client: RiotClient, platform: str, region: str, players: int,
-                max_matches: int, per_player: int = 10, progress=lambda msg, frac: None) -> dict:
+                max_matches: int, per_player: int = 20, progress=lambda msg, frac: None) -> dict:
     """Télécharge les parties du haut du classement puis recalcule les stats."""
     progress("Récupération du haut du classement…", 0.0)
     puuids = client.top_players(platform, players)
@@ -179,13 +182,33 @@ def update_meta(client: RiotClient, platform: str, region: str, players: int,
             client.match(region, mid, paths.META_CACHE)
         except Exception:  # une partie qui échoue ne doit pas tout arrêter
             continue
-        progress(f"Téléchargement des parties : {i}/{len(ids)}", 0.15 + 0.85 * i / len(ids))
-    progress("Calcul des stats…", 1.0)
-    return rebuild_meta()
+        progress(f"Téléchargement des parties : {i}/{len(ids)}", 0.15 + 0.7 * i / len(ids))
+    progress("Calcul des stats…", 0.85)
+    meta = rebuild_meta()
+    refresh_assets(meta, progress)
+    progress("Terminé.", 1.0)
+    return meta
+
+
+def refresh_assets(meta: dict | None, progress=lambda msg, frac: None) -> None:
+    """Met à jour les noms français et télécharge les icônes manquantes.
+    Une erreur ici ne bloque rien : l'appli affiche alors des noms et icônes de secours."""
+    try:
+        assets.update_index(lambda msg: progress(msg, 0.87))
+        assets.download_icons(assets.meta_ids(meta),
+                              lambda d, t: progress(f"Icônes : {d}/{t}", 0.9 + 0.1 * d / t))
+    except Exception as e:
+        progress(f"Icônes indisponibles ({type(e).__name__}), noms de secours utilisés.", 1.0)
 
 
 def load_meta(path: Path = paths.META_FILE) -> dict | None:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        meta = json.loads(path.read_text(encoding="utf-8"))
     except (FileNotFoundError, json.JSONDecodeError):
         return None
+    if meta.get("version") != META_VERSION:  # ancien format : on recalcule depuis le cache
+        try:
+            return rebuild_meta(out_file=path)
+        except ValueError:
+            return None
+    return meta

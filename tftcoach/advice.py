@@ -1,25 +1,30 @@
 """
 Analyse d'une partie terminée et conseils, en comparant le plateau final
-du joueur aux stats méta de data/comps.json.
+du joueur aux stats méta (comps.json).
 """
 
 import collections
 
-from .stats import carry, clean, comp_key
+from .assets import comp_title, name
+from .stats import carry, comp_key
 
 WEAK_COMP = 4.5      # placement moyen au-dessus duquel une compo est jugée faible
 WEAK_AUGMENT = 4.7   # idem pour un augment
 
 
+def core_ids(comp: dict) -> list[str]:
+    return [u["id"] for u in comp.get("core", [])]
+
+
 def _overlap(comp: dict, units: set[str]) -> float:
-    core = comp.get("core_ids") or []
+    core = core_ids(comp)
     return len(set(core) & units) / len(core) if core else 0.0
 
 
-def _closest(meta: dict, units: set[str], exclude: str | None = None) -> tuple[dict | None, float]:
+def _closest(meta: dict, units: set[str], exclude: list | None = None) -> tuple[dict | None, float]:
     best, score = None, 0.0
     for c in meta.get("comps", []):
-        if c["name"] == exclude:
+        if c["key"] == exclude:
             continue
         o = _overlap(c, units)
         if o > score or (o == score and best and c["avg_place"] < best["avg_place"]):
@@ -27,65 +32,68 @@ def _closest(meta: dict, units: set[str], exclude: str | None = None) -> tuple[d
     return best, score
 
 
+def _names(ids) -> str:
+    return ", ".join(name(i) for i in ids)
+
+
 def analyse_game(match: dict, puuid: str, meta: dict) -> dict | None:
-    """Retourne {placement, comp, tips: [(catégorie, texte)], ...} ou None si absent."""
+    """Retourne {placement, comp, board, tips: [(catégorie, texte)], ...} ou None si absent."""
     info = match.get("info", {})
     p = next((x for x in info.get("participants", []) if x.get("puuid") == puuid), None)
     if p is None:
         return None
 
     place = p["placement"]
-    units = {u["character_id"] for u in p.get("units", [])}
-    by_key = {tuple(c["key"]): c for c in meta.get("comps", []) if c.get("key")}
+    board = p.get("units", [])
+    units = {u["character_id"] for u in board}
+    by_key = {tuple(c["key"]): c for c in meta.get("comps", [])}
     key = comp_key(p)
     comp = by_key.get(key) if key else None
     tips: list[tuple[str, str]] = []
 
     # --- choix de compo --------------------------------------------------------
     if comp:
-        comp_label = comp["name"]
+        comp_label = comp_title(comp)
         if comp["avg_place"] > WEAK_COMP:
-            alt, o = _closest(meta, units, exclude=comp["name"])
+            alt, o = _closest(meta, units, exclude=comp["key"])
+            msg = f"{comp_label} est faible en ce moment ({comp['avg_place']:.2f} de moyenne)."
             if alt and o >= 0.3 and alt["avg_place"] < comp["avg_place"] - 0.3:
-                tips.append(("compo", f"{comp['name']} est faible en ce moment "
-                             f"({comp['avg_place']:.2f} de moyenne). Avec tes champions, "
-                             f"{alt['name']} faisait mieux ({alt['avg_place']:.2f})."))
-            else:
-                tips.append(("compo", f"{comp['name']} est faible en ce moment "
-                             f"({comp['avg_place']:.2f} de moyenne)."))
+                msg += (f" Avec tes champions, {comp_title(alt)} faisait mieux "
+                        f"({alt['avg_place']:.2f}).")
+            tips.append(("compo", msg))
     else:
         near, o = _closest(meta, units)
-        c = carry(p.get("units", []))
-        comp_label = f"hors méta ({clean(c['character_id'])})" if c else "hors méta"
+        c = carry(board)
+        comp_label = f"Hors méta ({name(c['character_id'])})" if c else "Hors méta"
         if near and o >= 0.5:
             comp = near
-            comp_label = f"proche de {near['name']}"
-            tips.append(("compo", f"Ton plateau ressemblait à {near['name']}, mais sans "
-                         f"son carry ({near['carry']['unit']}) ou sa synergie principale. "
+            comp_label = f"Proche de {comp_title(near)}"
+            tips.append(("compo", f"Ton plateau ressemblait à {comp_title(near)}, mais sans "
+                         f"son carry ({name(near['carry']['id'])}) ou sa synergie principale. "
                          f"La version complète fait {near['avg_place']:.2f} de moyenne."))
         elif near and place > 4:
             tips.append(("compo", f"Compo hors méta. La compo méta la plus proche de tes "
-                         f"champions était {near['name']} ({near['avg_place']:.2f})."))
+                         f"champions était {comp_title(near)} ({near['avg_place']:.2f})."))
 
     # --- carry : objets et étoiles -------------------------------------------
-    c = carry(p.get("units", []))
-    if c and comp and clean(c["character_id"]) == comp["carry"]["unit"]:
-        have = [clean(i) for i in c.get("itemNames", [])]
+    c = carry(board)
+    if c and comp and c["character_id"] == comp["carry"]["id"]:
+        have = c.get("itemNames", [])
         best = comp["carry"]["items"]
         missing = [i for i in best if i not in have]
         if len(missing) >= 2:
-            tips.append(("objets", f"Sur {comp['carry']['unit']}, les objets les plus joués sont "
-                         f"{', '.join(best)}. Tu avais : {', '.join(have) or 'rien'}."))
+            tips.append(("objets", f"Sur {name(c['character_id'])}, les objets les plus joués "
+                         f"sont {_names(best)}. Tu avais : {_names(have) or 'rien'}."))
     if c and c.get("tier", 1) < 2 and place > 4 and info.get("game_length", 2000) > 1500:
-        tips.append(("étoiles", f"Ton carry {clean(c['character_id'])} est resté 1★. "
+        tips.append(("étoiles", f"Ton carry {name(c['character_id'])} est resté 1★. "
                      f"Relance (roll) pour le passer 2★ au niveau où il coûte le moins."))
 
     # --- champions manquants --------------------------------------------------
     if comp and place > 4:
-        missing_units = [clean(u) for u in comp.get("core_ids", []) if u not in units]
+        missing_units = [u for u in core_ids(comp) if u not in units]
         if 1 <= len(missing_units) <= 3:
             tips.append(("champions", f"Il te manquait des champions clés : "
-                         f"{', '.join(missing_units)}."))
+                         f"{_names(missing_units)}."))
 
     # --- niveau et or ---------------------------------------------------------
     lvl = p.get("level")
@@ -99,16 +107,14 @@ def analyse_game(match: dict, puuid: str, meta: dict) -> dict | None:
 
     # --- augments -------------------------------------------------------------
     aug_stats = meta.get("augments", {})
-    weak = []
-    for a in p.get("augments", []) or []:
-        s = aug_stats.get(clean(a))
-        if s and s["avg_place"] >= WEAK_AUGMENT:
-            weak.append(f"{clean(a)} ({s['avg_place']:.2f})")
+    weak = [f"{name(a)} ({aug_stats[a]['avg_place']:.2f})"
+            for a in p.get("augments", []) or []
+            if a in aug_stats and aug_stats[a]["avg_place"] >= WEAK_AUGMENT]
     if weak:
         msg = f"Augments faibles en ce moment : {', '.join(weak)}."
         if comp and comp.get("augments"):
             msg += " Pour cette compo, les meilleurs sont : " + \
-                   ", ".join(a["name"] for a in comp["augments"][:3]) + "."
+                   _names(a["id"] for a in comp["augments"][:3]) + "."
         tips.append(("augments", msg))
 
     return {
@@ -116,7 +122,9 @@ def analyse_game(match: dict, puuid: str, meta: dict) -> dict | None:
         "placement": place,
         "comp": comp_label,
         "level": lvl,
-        "augments": [clean(a) for a in p.get("augments", []) or []],
+        "board": [{"id": u["character_id"], "items": u.get("itemNames", []),
+                   "tier": u.get("tier", 1)} for u in board],
+        "augments": list(p.get("augments", []) or []),
         "tips": tips,
         "set": info.get("tft_set_number"),
     }

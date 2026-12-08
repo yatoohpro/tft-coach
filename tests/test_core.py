@@ -1,6 +1,6 @@
 import unittest
 
-from tftcoach import advice, stats
+from tftcoach import advice, assets, stats
 from tests.fake_data import make_matches
 
 
@@ -11,8 +11,11 @@ class StatsTest(unittest.TestCase):
 
     def test_clean_names(self):
         self.assertEqual(stats.clean("TFT16_Jinx"), "Jinx")
-        self.assertEqual(stats.clean("TFT_Item_InfinityEdge"), "InfinityEdge")
+        self.assertEqual(stats.clean("TFT_Item_InfinityEdge"), "Infinity Edge")
         self.assertEqual(stats.clean("TFT9_Augment_Foo"), "Foo")
+        self.assertEqual(stats.clean("DA_Nasus19"), "Nasus")
+        self.assertEqual(stats.clean("DA_Bodyguard19_Emblem"), "Bodyguard Emblem")
+        self.assertEqual(assets.base_key("DA_Nasus19"), assets.base_key("TFT17_Nasus"))
 
     def test_comps_found_and_sorted(self):
         names = [c["name"] for c in self.meta["comps"]]
@@ -23,10 +26,11 @@ class StatsTest(unittest.TestCase):
 
     def test_comp_details(self):
         jinx = self.meta["comps"][0]
-        self.assertEqual(jinx["carry"]["unit"], "Jinx")
+        self.assertEqual(jinx["carry"]["id"], "TFT16_Jinx")
         self.assertEqual(len(jinx["carry"]["items"]), 3)
-        self.assertIn("TFT16_Vi", jinx["core_ids"])
-        self.assertTrue(self.meta["augments"])
+        self.assertIn("TFT16_Vi", advice.core_ids(jinx))
+        self.assertEqual(jinx["tier"], "S")
+        self.assertIn("TFT_Augment_Ascension", self.meta["augments"])
 
     def test_old_set_ignored(self):
         old = make_matches(10, seed=2)
@@ -35,6 +39,37 @@ class StatsTest(unittest.TestCase):
         meta = stats.analyse(self.matches + old)
         self.assertEqual(meta["set"], 16)
         self.assertEqual(meta["matches"], len(self.matches))
+
+
+class AssetsTest(unittest.TestCase):
+    def test_build_index(self):
+        data = {
+            "sets": {"16": {"champions": [
+                {"apiName": "TFT16_Jinx", "name": "Jinx", "cost": 4, "traits": ["Sniper"],
+                 "tileIcon": "ASSETS/Characters/TFT16_Jinx/HUD/TFT16_Jinx_Square.tex"},
+                {"apiName": "TFT16_Jinx", "name": "Jinx (tuto)", "cost": 1, "traits": []}],
+                "traits": [{"apiName": "TFT16_Sniper", "name": "Tireur d'élite",
+                            "icon": "assets/ux/traiticons/sniper.tex"}]}},
+            "setData": [],
+            "items": [{"apiName": "TFT_Item_InfinityEdge", "name": "Lame d'infini",
+                       "icon": "assets/items/ie.tex", "isAugment": False},
+                      {"apiName": "TFT_Augment_Ascension", "name": "Ascension",
+                       "icon": "assets/augments/asc.tex", "isAugment": True}],
+        }
+        built = assets.build_index(data)
+        idx = built["entries"]
+        self.assertEqual(built["alias"]["jinx"], "TFT16_Jinx")
+        self.assertEqual(idx["TFT16_Jinx"]["name"], "Jinx")  # la version jouable est gardée
+        self.assertEqual(idx["TFT16_Jinx"]["icon"],
+                         "assets/characters/tft16_jinx/hud/tft16_jinx_square.png")
+        self.assertEqual(idx["TFT_Item_InfinityEdge"]["kind"], "item")
+        self.assertEqual(idx["TFT_Augment_Ascension"]["kind"], "augment")
+        self.assertEqual(idx["TFT16_Sniper"]["name"], "Tireur d'élite")
+
+    def test_fallback_names(self):
+        self.assertEqual(assets.name("TFT16_Inconnu"), "Inconnu")
+        self.assertEqual(assets.comp_title({"key": ["TFT16_Sniper", "TFT16_Jinx"]}),
+                         "Sniper – Jinx")
 
 
 class AdviceTest(unittest.TestCase):
@@ -48,6 +83,7 @@ class AdviceTest(unittest.TestCase):
         s = advice.summarize(games)
         self.assertEqual(s["games"], 10)
         self.assertIn("parties", advice.spoken_summary(s))
+        self.assertTrue(games[0]["board"])
 
     def test_unknown_player(self):
         self.assertIsNone(advice.analyse_game(self.matches[0], "inconnu", self.meta))

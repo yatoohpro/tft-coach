@@ -20,13 +20,18 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Dépendances
+        run: python -m pip install -r requirements-dev.txt
+
       - name: Tests
         run: python -m unittest -v
 
       - name: Construire TFTCoach.exe
-        run: |
-          python -m pip install -r requirements-dev.txt
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name TFTCoach main.py
+        run: >
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name TFTCoach
+          --icon tftcoach/resources/tftcoach.ico
+          --add-data "tftcoach/resources;tftcoach/resources"
+          main.py
 
       - uses: actions/upload-artifact@v4
         with:
