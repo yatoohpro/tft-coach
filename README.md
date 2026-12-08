@@ -2,26 +2,34 @@
 
 <img src="tftcoach/resources/logo.png" width="72" align="right" alt="">
 
-Application Windows pour Teamfight Tactics, en trois onglets :
+Application Windows pour Teamfight Tactics :
 
 - **Compos méta** : les meilleures compos du patch, calculées à partir des parties classées
   des meilleurs joueurs du serveur (Challenger, Grand Maître, Maître, puis Diamant… si besoin,
-  par exemple en début de set). Pour chaque compo : placement moyen, % de top 4, % de victoire,
-  carry et ses objets, champions clés, synergies, niveau final moyen et meilleurs augments.
-  Le bouton **Ouvrir l'overlay en jeu** ouvre une petite fenêtre toujours au premier plan.
+  par exemple en début de set). Pour chaque compo : rang S/A/B/C, placement moyen, % de top 4,
+  % de victoire, carry et ses objets, champions clés, synergies, niveau final moyen, et la
+  **tendance** depuis la mise à jour précédente (▲ progresse, ▼ baisse, ● nouvelle).
+- **Objets** : le tableau de toutes les recettes (composant + composant = objet).
+- **Overlay en jeu** : une petite fenêtre au-dessus du jeu avec les compos et les recettes.
+  Elle s'ouvre toute seule au début d'une partie de TFT et se ferme à la fin ;
+  **Ctrl+Maj+T** l'affiche ou la cache.
 - **Coach après-partie** : analyse tes dernières parties classées et te dit ce qui aurait pu
-  être mieux (compo, objets, étoiles du carry, champions manquants, niveau, or, augments).
-  Le bouton 🔊 lit le résumé à voix haute.
-- **Paramètres** : clé API Riot, serveur, mise à jour des stats.
+  être mieux (compo, objets, étoiles du carry, champions manquants, niveau, or). Avec un
+  graphique de ta progression et tes résultats par compo. **À la fin de chaque partie**,
+  l'application analyse la partie toute seule et te lit le résumé à voix haute.
+- **Paramètres** : clé API Riot, serveur, mise à jour des stats, options en jeu.
 
 Les champions, objets et synergies s'affichent avec leurs icônes et leurs noms en français.
 
-| Compos méta | Coach après-partie |
+| Compos méta | Recettes d'objets |
 |---|---|
-| ![Compos méta](docs/apercu-compos.png) | ![Coach](docs/apercu-coach.png) |
+| ![Compos méta](docs/apercu-compos.png) | ![Objets](docs/apercu-objets.png) |
 
-L'application **ne lit pas le jeu**. L'overlay affiche seulement des stats calculées avant
-la partie, ce qui correspond à ce que la politique TFT de Riot autorise. Les règles de Riot
+L'application **ne lit pas le jeu**. L'overlay affiche seulement des infos connues avant la
+partie (stats, recettes), ce qui correspond à ce que la politique TFT de Riot autorise. Pour
+savoir qu'une partie est en cours, elle regarde seulement si la fenêtre du jeu est ouverte,
+et demande le mode de jeu à l'API locale officielle de Riot. L'analyse vocale se fait
+**après** la partie. Les règles de Riot
 changent : vérifie la [politique développeur TFT](https://developer.riotgames.com/docs/tft)
 avant de distribuer l'application.
 

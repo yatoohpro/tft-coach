@@ -161,14 +161,30 @@ def load_cached(cache_dir: Path) -> list[dict]:
     return out
 
 
+def apply_trends(meta: dict, previous: dict | None) -> None:
+    """Compare chaque compo à la mise à jour précédente du même set.
+    trend > 0 : la compo progresse (son score de placement baisse)."""
+    if not previous or previous.get("set") != meta.get("set") or not previous.get("comps"):
+        return
+    before = {tuple(c["key"]): c for c in previous["comps"] if "score" in c}
+    meta["previous_update"] = previous.get("generated_at")
+    for c in meta["comps"]:
+        old = before.get(tuple(c["key"]))
+        if old is None:
+            c["new"] = True
+        else:
+            c["trend"] = round(old["score"] - c["score"], 3)
+
+
 def rebuild_meta(cache_dir: Path = paths.META_CACHE, out_file: Path = paths.META_FILE,
-                 ladder: dict | None = None) -> dict:
+                 ladder: dict | None = None, previous: dict | None = None) -> dict:
     matches = load_cached(cache_dir)
     if not matches:
         raise ValueError("Aucune partie classée téléchargée.")
     result = analyse(matches)
     if ladder:
         result["ladder"] = ladder
+    apply_trends(result, previous)
     out_file.parent.mkdir(parents=True, exist_ok=True)
     out_file.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
     return result
@@ -198,7 +214,11 @@ def update_meta(client: RiotClient, platform: str, region: str, players: int,
             continue
         progress(f"Téléchargement des parties : {i}/{len(ids)}", 0.15 + 0.7 * i / len(ids))
     progress("Calcul des stats…", 0.85)
-    meta = rebuild_meta(ladder={"players": len(puuids), "lowest": lowest})
+    try:
+        previous = json.loads(paths.META_FILE.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError):
+        previous = None
+    meta = rebuild_meta(ladder={"players": len(puuids), "lowest": lowest}, previous=previous)
     refresh_assets(meta, progress)
     progress("Terminé.", 1.0)
     return meta

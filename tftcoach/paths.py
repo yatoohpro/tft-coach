@@ -26,6 +26,9 @@ DEFAULTS = {
     "coach_games": 10,
     "overlay_geometry": "",
     "auto_update": True,
+    "overlay_auto": True,
+    "hotkey": True,
+    "voice_after_game": True,
 }
 
 

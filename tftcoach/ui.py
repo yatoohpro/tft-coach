@@ -3,11 +3,13 @@
 import queue
 import subprocess
 import threading
+import time
 import tkinter as tk
 import webbrowser
+from datetime import datetime
 from tkinter import ttk
 
-from . import __version__, advice, assets, paths, stats, updater
+from . import __version__, advice, assets, gamewatch, paths, stats, updater
 from . import theme as T
 from .riot import RiotClient, RiotError
 from .theme import FONTS, S
@@ -40,6 +42,20 @@ def label(parent, text="", font="body", fg=T.FG, bg=T.CARD, **kw):
     return tk.Label(parent, text=text, font=FONTS[font], fg=fg, bg=bg, **kw)
 
 
+def trend_text(comp: dict):
+    """(symbole, texte, couleur) de la tendance depuis la mise à jour précédente, ou None."""
+    if comp.get("new"):
+        return "●", " nouvelle", T.LINK
+    t = comp.get("trend")
+    if t is None:
+        return None
+    if t >= 0.05:
+        return "▲", f" +{t:.2f}", T.GOOD
+    if t <= -0.05:
+        return "▼", f" {t:.2f}", T.BAD
+    return "=", " stable", T.MUTED
+
+
 # ==================================================================== carte compo
 
 class CompCard(tk.Frame):
@@ -70,6 +86,13 @@ class CompCard(tk.Frame):
               T.comp_color(comp["avg_place"])).pack(anchor="e")
         if not compact:
             label(right, "place moyenne", "tiny", T.MUTED).pack(anchor="e")
+        trend = trend_text(comp)
+        if trend:
+            mark, text, color = trend
+            row_t = tk.Frame(right, bg=T.CARD)
+            row_t.pack(anchor="e")
+            label(row_t, mark, "tiny", color).pack(side="left")  # le symbole porte la couleur,
+            label(row_t, text, "tiny", T.MUTED).pack(side="left")  # le texte reste neutre
 
         # --- champions (carry en premier, avec ses objets)
         row = tk.Frame(self, bg=T.CARD)
@@ -258,13 +281,40 @@ class OverlayWindow(tk.Toplevel):
 
         self.content = tk.Frame(body, bg=T.BG, padx=S(6), pady=S(6))
         self.content.pack(fill="both", expand=True)
+        tabs = tk.Frame(self.content, bg=T.BG)
+        tabs.pack(fill="x", pady=(0, S(6)))
+        self.tab_btns = {}
+        for key, text in (("comps", "Compos"), ("items", "Objets")):
+            b = label(tabs, text, "bold", T.MUTED, bg=T.BG, padx=S(10), pady=S(2),
+                      cursor="hand2")
+            b.pack(side="left")
+            b.bind("<Button-1>", lambda e, k=key: self.show(k))
+            self.tab_btns[key] = b
+        label(tabs, "Ctrl+Maj+T : afficher/cacher", "tiny", T.MUTED, bg=T.BG).pack(side="right")
         self.list = CompList(self.content, app, compact=True)
-        self.list.pack(fill="both", expand=True)
+        self.items = RecipeGrid(self.content, app, cell=24)
+        self.show("comps")
         grip = label(self.content, "◢", "tiny", T.MUTED, bg=T.BG, cursor="size_nw_se")
         grip.place(relx=1, rely=1, anchor="se")
         grip.bind("<ButtonPress-1>", self._resize_start)
         grip.bind("<B1-Motion>", self._resize_move)
         self.after(50, self.list.render)
+
+    def show(self, key):
+        self.current = key
+        for k, b in self.tab_btns.items():
+            b.config(fg=T.GOLD if k == key else T.MUTED, bg=T.CARD if k == key else T.BG)
+        self.list.pack_forget()
+        self.items.pack_forget()
+        (self.list if key == "comps" else self.items).pack(fill="both", expand=True)
+
+    def toggle_visible(self):
+        if self.state() == "withdrawn":
+            self.deiconify()
+            self.attributes("-topmost", True)
+            self.lift()
+        else:
+            self.withdraw()
 
     def _drag_start(self, e):
         self._dx, self._dy = e.x_root - self.winfo_x(), e.y_root - self.winfo_y()
@@ -297,6 +347,132 @@ class OverlayWindow(tk.Toplevel):
             paths.save_settings(self.app.settings)
         self.app.overlay = None
         self.destroy()
+
+
+# ================================================================ recettes d'objets
+
+class RecipeGrid(tk.Frame):
+    """Tableau composant × composant -> objet. Survole une case pour voir le nom."""
+
+    def __init__(self, parent, app: "App", cell: int = 30, title: bool = False):
+        super().__init__(parent, bg=T.BG)
+        self.app, self.cell, self.title = app, cell, title
+        self.tip = T.Tooltip(self)
+        self.render()
+
+    def render(self):
+        for w in self.winfo_children():
+            w.destroy()
+        comps, table = assets.recipes()
+        if not table:
+            label(self, "Recettes indisponibles : lance « Mettre à jour les stats ».", "small",
+                  T.MUTED, bg=T.BG).pack(pady=S(20))
+            return
+        if self.title:
+            label(self, "Recettes d'objets", "h1", bg=T.BG, anchor="w").pack(fill="x")
+            label(self, "Ligne + colonne = objet. Survole une case pour voir son nom.", "small",
+                  T.MUTED, bg=T.BG, anchor="w").pack(fill="x", pady=(0, S(10)))
+        grid = tk.Frame(self, bg=T.BG)
+        grid.pack(anchor="w")
+        icons, pad = self.app.icons, S(1)
+
+        def cell(r, c, api, header=False):
+            w = label(grid, image=icons.item(api, self.cell),
+                      bg=T.PANEL if header else T.CARD, padx=pad, pady=pad)
+            w.grid(row=r, column=c, padx=S(1), pady=S(1))
+            self.tip.attach(w, lambda a=api: assets.name(a))
+
+        for i, comp in enumerate(comps, 1):
+            cell(0, i, comp, header=True)
+            cell(i, 0, comp, header=True)
+        for i, a in enumerate(comps, 1):
+            for j, b in enumerate(comps, 1):
+                item = table.get(tuple(sorted((a, b))))
+                if item:
+                    cell(i, j, item)
+                else:
+                    tk.Frame(grid, bg=T.BG, width=S(self.cell) + 2 * pad,
+                             height=S(self.cell) + 2 * pad).grid(row=i, column=j)
+
+
+class ItemsTab(tk.Frame):
+    def __init__(self, parent, app: "App"):
+        super().__init__(parent, bg=T.BG, padx=S(16), pady=S(12))
+        self.grid_view = RecipeGrid(self, app, cell=40, title=True)
+        self.grid_view.pack(fill="both", expand=True, anchor="w")
+
+    def refresh(self):
+        self.grid_view.render()
+
+
+# ================================================================== progression
+
+class ProgressChart(tk.Canvas):
+    """Tes placements, partie par partie (la plus ancienne à gauche).
+    Barres ancrées en bas : plus la barre est haute, meilleure est la place.
+    La ligne pointillée sépare top 4 et bas de tableau."""
+
+    def __init__(self, parent, games: list[dict], width: int, height: int = 150):
+        super().__init__(parent, bg=T.CARD, highlightthickness=0, width=width,
+                         height=S(height))
+        self.games = list(reversed(games))  # l'API renvoie la plus récente en premier
+        self.tip = T.Tooltip(self)
+        self.bars = []
+        self.bind("<Configure>", lambda e: self.draw())
+        self.bind("<Motion>", self._hover)
+        self.bind("<Leave>", lambda e: self.tip.hide())
+
+    def draw(self):
+        self.delete("all")
+        self.bars = []
+        w, h = self.winfo_width(), self.winfo_height()
+        if w < 50 or not self.games:
+            return
+        left, right, top, bottom = S(34), S(8), S(10), S(22)
+        plot_w, plot_h = w - left - right, h - top - bottom
+
+        def y_of(place):  # 1re place en haut, 8e en bas (hauteur de barre = 9 - place)
+            return top + plot_h * (place - 1) / 8
+
+        base = top + plot_h
+        for place in (1, 4, 8):  # graduations discrètes
+            y = y_of(place) if place != 8 else y_of(8)
+            self.create_text(left - S(8), y, text=f"{place}e" if place > 1 else "1re",
+                             fill=T.MUTED, font=FONTS["tiny"], anchor="e")
+        y4 = (y_of(4) + y_of(5)) / 2
+        self.create_line(left, y4, w - right, y4, fill=T.BORDER, dash=(4, 3), width=1)
+        self.create_text(w - right, y4 - S(7), text="top 4", fill=T.MUTED, font=FONTS["tiny"],
+                         anchor="e")
+        self.create_line(left, base, w - right, base, fill=T.BORDER)
+
+        n = len(self.games)
+        slot = plot_w / n
+        bar_w = max(S(4), min(S(26), slot - S(2)))  # 2 px d'écart entre les barres
+        for i, g in enumerate(self.games):
+            p = g["placement"]
+            x0 = left + i * slot + (slot - bar_w) / 2
+            y0 = y_of(p) if p > 1 else top
+            color = T.GOLD if p == 1 else T.GOOD if p <= 4 else T.BAD
+            r = min(S(4), bar_w / 2)  # extrémité arrondie de 4 px, base carrée
+            self.create_rectangle(x0, y0 + r, x0 + bar_w, base, fill=color, outline="")
+            self.create_oval(x0, y0, x0 + bar_w, y0 + 2 * r, fill=color, outline="")
+            self.bars.append((left + i * slot, left + (i + 1) * slot, g))
+        self.create_text(left, h - S(6), text="plus ancienne", fill=T.MUTED, font=FONTS["tiny"],
+                         anchor="w")
+        self.create_text(w - right, h - S(6), text="plus récente", fill=T.MUTED,
+                         font=FONTS["tiny"], anchor="e")
+
+    def _hover(self, e):
+        for x0, x1, g in self.bars:
+            if x0 <= e.x < x1:  # toute la colonne est cliquable, pas seulement la barre
+                when = ""
+                if g.get("datetime"):
+                    when = datetime.fromtimestamp(g["datetime"] / 1000).strftime("%d/%m %Hh%M") + "\n"
+                p = g["placement"]
+                self.tip.show(f"{when}{p}{'re' if p == 1 else 'e'} place\n{g['comp']}",
+                              e.x_root, e.y_root)
+                return
+        self.tip.hide()
 
 
 # ========================================================================= onglets
@@ -351,7 +527,7 @@ class CoachTab(tk.Frame):
         self.id_entry.entry.bind("<Return>", lambda e: self.run())
         label(form, "Parties", "small", T.MUTED, bg=T.BG).pack(side="left", padx=(S(12), S(4)))
         self.count = tk.IntVar(value=app.settings["coach_games"])
-        tk.Spinbox(form, from_=1, to=20, textvariable=self.count, width=3, bg=T.CARD, fg=T.FG,
+        tk.Spinbox(form, from_=1, to=30, textvariable=self.count, width=3, bg=T.CARD, fg=T.FG,
                    relief="flat", buttonbackground=T.CARD, font=FONTS["body"],
                    insertbackground=T.FG).pack(side="left", ipady=S(3))
         self.btn = T.Button(form, "Analyser", self.run, primary=True)
@@ -383,7 +559,7 @@ class CoachTab(tk.Frame):
         def job(log):
             client = RiotClient(s["api_key"], log=log)
             log("Recherche du compte…")
-            puuid = client.account(region, s["riot_id"])["puuid"]
+            puuid = self.app.puuid(client, region)
             matches = []
             for mid in client.match_ids(region, puuid, count * 2):
                 log(f"Téléchargement de tes parties… {len(matches)}/{count}")
@@ -453,6 +629,36 @@ class CoachTab(tk.Frame):
                 label(card, "Certaines parties viennent d'un autre set que les stats méta : "
                             "leurs conseils sont moins fiables.", "small", T.MID,
                       wraplength=wrap, justify="left", anchor="w").pack(fill="x", pady=(S(4), 0))
+
+        # --- progression et tes compos
+        if len(games) >= 2:
+            card = tk.Frame(inner, bg=T.CARD, padx=S(14), pady=S(12))
+            card.pack(fill="x", pady=(0, S(8)), padx=(0, S(4)))
+            label(card, "Ta progression", "title", T.GOLD, anchor="w").pack(fill="x")
+            label(card, "Une barre par partie : plus elle est haute, meilleure est ta place.",
+                  "small", T.MUTED, anchor="w").pack(fill="x", pady=(0, S(6)))
+            ProgressChart(card, games, width - S(60)).pack(fill="x")
+
+            card = tk.Frame(inner, bg=T.CARD, padx=S(14), pady=S(12))
+            card.pack(fill="x", pady=(0, S(8)), padx=(0, S(4)))
+            label(card, "Tes compos", "title", T.GOLD, anchor="w").pack(fill="x", pady=(0, S(6)))
+            table = tk.Frame(card, bg=T.CARD)
+            table.pack(fill="x")
+            for col, (text, anchor) in enumerate((("Compo", "w"), ("Parties", "e"),
+                                                  ("Place moy.", "e"), ("Top 4", "e"))):
+                label(table, text, "small", T.MUTED, anchor=anchor).grid(
+                    row=0, column=col, sticky="ew", padx=(0, S(16)), pady=(0, S(4)))
+            table.columnconfigure(0, weight=1)
+            for r, row in enumerate(advice.comp_breakdown(games)[:8], 1):
+                label(table, row["comp"], "body", anchor="w").grid(row=r, column=0, sticky="ew",
+                                                                   padx=(0, S(16)))
+                label(table, str(row["games"]), "body", anchor="e").grid(row=r, column=1,
+                                                                         sticky="ew", padx=(0, S(16)))
+                label(table, f"{row['avg_place']:.2f}", "bold",
+                      T.comp_color(row["avg_place"]), anchor="e").grid(row=r, column=2,
+                                                                     sticky="ew", padx=(0, S(16)))
+                label(table, f"{row['top4']} %", "body", anchor="e").grid(row=r, column=3,
+                                                                          sticky="ew", padx=(0, S(16)))
 
         # --- parties
         for g in games:
@@ -585,6 +791,24 @@ class SettingsTab(tk.Frame):
         self.status = label(c, "", "small", T.MUTED, anchor="w", justify="left")
         self.status.pack(fill="x")
 
+        # --- en jeu
+        c = self._card(root, "En jeu")
+        self.opt_vars = {}
+        for key, text in (
+                ("overlay_auto", "Ouvrir l'overlay automatiquement pendant les parties de TFT"),
+                ("hotkey", "Raccourci Ctrl+Maj+T pour afficher ou cacher l'overlay"),
+                ("voice_after_game", "Coach vocal automatique à la fin de chaque partie "
+                                     "(il faut ton Riot ID dans l'onglet Coach)")):
+            var = tk.BooleanVar(value=s.get(key, True))
+            self.opt_vars[key] = var
+            tk.Checkbutton(c, text=text, variable=var, command=lambda k=key: self._set_opt(k),
+                           bg=T.CARD, fg=T.FG, selectcolor=T.BG, activebackground=T.CARD,
+                           activeforeground=T.FG, font=FONTS["body"], anchor="w").pack(fill="x")
+        label(c, "TFT doit être en mode « Fenêtré sans bordure » pour voir l'overlay par-dessus "
+                 "le jeu.", "small", T.MUTED, anchor="w").pack(fill="x", pady=(S(6), 0))
+        self.ingame_status = label(c, "", "small", T.MUTED, anchor="w")
+        self.ingame_status.pack(fill="x")
+
         # --- à propos
         c = self._card(root, "À propos")
         head = tk.Frame(c, bg=T.CARD)
@@ -614,6 +838,14 @@ class SettingsTab(tk.Frame):
         outer.pack(fill="x", pady=(0, S(10)), padx=(0, S(4)))
         label(outer, title, "title", T.GOLD, anchor="w").pack(fill="x", pady=(0, S(8)))
         return outer
+
+    def _set_opt(self, key):
+        self.app.settings[key] = self.opt_vars[key].get()
+        paths.save_settings(self.app.settings)
+        if key == "hotkey":
+            self.app.set_hotkey(self.opt_vars[key].get())
+            if not self.opt_vars[key].get():
+                self.ingame_status.config(text="Raccourci désactivé.", fg=T.MUTED)
 
     def _save_auto(self):
         self.app.settings["auto_update"] = self.auto_check.get()
@@ -717,7 +949,8 @@ class UpdateBanner(tk.Frame):
 # ========================================================================== appli
 
 class App(tk.Tk):
-    TABS = (("meta", "Compos méta"), ("coach", "Coach"), ("settings", "Paramètres"))
+    TABS = (("meta", "Compos méta"), ("items", "Objets"), ("coach", "Coach"),
+            ("settings", "Paramètres"))
 
     def __init__(self):
         T.enable_dpi_awareness()
@@ -738,8 +971,8 @@ class App(tk.Tk):
         self.banner = UpdateBanner(self)
         self.body = tk.Frame(self, bg=T.BG)
         self.body.pack(fill="both", expand=True)
-        self.tabs = {"meta": MetaTab(self.body, self), "coach": CoachTab(self.body, self),
-                     "settings": SettingsTab(self.body, self)}
+        self.tabs = {"meta": MetaTab(self.body, self), "items": ItemsTab(self.body, self),
+                     "coach": CoachTab(self.body, self), "settings": SettingsTab(self.body, self)}
         self.current = None
         self.show_tab("settings" if not self.settings["api_key"] else "meta")
         self.tabs["meta"].refresh(self.meta)
@@ -749,6 +982,140 @@ class App(tk.Tk):
         self.after(15000, updater.cleanup_old)
         if self.settings.get("auto_update", True):
             self.after(2000, self.check_updates)
+
+        # --- en jeu : détection des parties et raccourci clavier
+        self.watcher = gamewatch.GameWatcher(self._game_started, self._game_ended, time.monotonic)
+        self.game_is_tft = False
+        self.overlay_opened_by_game = False
+        self.match_before_game = None
+        self.after(4000, self._watch)
+        self.hotkey = None
+        self.set_hotkey(self.settings.get("hotkey", True))
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    def _on_close(self):
+        if self.hotkey:
+            self.hotkey.stop()
+        self.destroy()
+
+    # --- raccourci clavier global
+    def set_hotkey(self, enabled: bool):
+        if self.hotkey:
+            self.hotkey.stop()
+            self.hotkey = None
+        if enabled:
+            self.hotkey = gamewatch.Hotkey(lambda: self._q.put((self.toggle_overlay, ())))
+            self.hotkey.start()
+            self.after(500, self._report_hotkey)
+
+    def _report_hotkey(self):
+        st = self.tabs["settings"].ingame_status
+        if self.hotkey and self.hotkey.failed.is_set():
+            st.config(text="Ctrl+Maj+T est déjà utilisé par une autre application.", fg=T.BAD)
+        elif self.hotkey and self.hotkey.ok.is_set():
+            st.config(text="Raccourci Ctrl+Maj+T actif.", fg=T.GOOD)
+
+    def toggle_overlay(self):
+        if self.overlay is None:
+            self.open_overlay()
+        else:
+            self.overlay.toggle_visible()
+
+    # --- détection des parties
+    def _watch(self):
+        try:
+            self.watcher.poll()
+        finally:
+            self.after(5000, self._watch)
+
+    def _game_started(self):
+        def job(log):
+            mode = None
+            for _ in range(10):  # l'API locale répond quelques secondes après le chargement
+                mode = gamewatch.game_mode()
+                if mode:
+                    break
+                time.sleep(3)
+            before = None
+            try:
+                before = self._latest_match_id()
+            except Exception:
+                pass  # pas de clé ou de Riot ID : seul l'overlay sera géré
+            return mode, before
+
+        def done(result):
+            mode, self.match_before_game = result
+            self.game_is_tft = mode in (None, "TFT")  # sans réponse, on suppose TFT
+            if self.game_is_tft and self.settings.get("overlay_auto", True) \
+                    and self.watcher.in_game and self.overlay is None:
+                self.open_overlay()
+                self.overlay_opened_by_game = True
+
+        self.run_job(job, on_log=lambda *a: None, on_done=done, on_error=lambda m: None)
+
+    def _game_ended(self, duration):
+        if self.overlay and self.overlay_opened_by_game:
+            self.overlay.close()
+        self.overlay_opened_by_game = False
+        if self.game_is_tft and duration > 180 and self.settings.get("voice_after_game", True):
+            self.post_game_coach()
+
+    # --- coach automatique après la partie
+    def puuid(self, client: RiotClient, region: str) -> str:
+        s = self.settings
+        if s.get("puuid") and s.get("puuid_for") == f"{s['riot_id']}@{s['server']}":
+            return s["puuid"]
+        puuid = client.account(region, s["riot_id"])["puuid"]
+        s["puuid"], s["puuid_for"] = puuid, f"{s['riot_id']}@{s['server']}"
+        paths.save_settings(s)
+        return puuid
+
+    def _latest_match_id(self):
+        s = self.settings
+        if not s["api_key"] or not s["riot_id"]:
+            return None
+        _p, region = paths.SERVERS[s["server"]]
+        client = RiotClient(s["api_key"])
+        ids = client.match_ids(region, self.puuid(client, region), 1)
+        return ids[0] if ids else None
+
+    def post_game_coach(self):
+        s = self.settings
+        coach = self.tabs["coach"]
+        if not (s["api_key"] and s["riot_id"] and self.meta):
+            return
+        _p, region = paths.SERVERS[s["server"]]
+        before = self.match_before_game
+
+        def job(log):
+            client = RiotClient(s["api_key"])
+            puuid = self.puuid(client, region)
+            for attempt in range(12):  # Riot publie la partie 1 à 5 min après la fin
+                ids = client.match_ids(region, puuid, 1)
+                if ids and ids[0] != before:
+                    m = client.match(region, ids[0], paths.MY_CACHE)
+                    try:
+                        board = next(p for p in m["info"]["participants"]
+                                     if p.get("puuid") == puuid)
+                        assets.download_icons({u["character_id"] for u in board["units"]})
+                    except Exception:
+                        pass
+                    return puuid, m
+                log("Partie terminée : en attente de son analyse par Riot…")
+                time.sleep(30)
+            raise ValueError("Ta dernière partie n'est pas encore disponible chez Riot.")
+
+        def done(result):
+            puuid, match = result
+            g = advice.analyse_game(match, puuid, self.meta)
+            if not g:
+                return
+            threading.Thread(target=speak, args=(advice.spoken_game(g),), daemon=True).start()
+            coach.status.config(text="Dernière partie analysée automatiquement.", fg=T.GOOD)
+            coach.run()  # rafraîchit la liste complète (les parties sont déjà en cache)
+
+        self.run_job(job, on_log=lambda m, *_: coach.status.config(text=m, fg=T.MUTED),
+                     on_done=done, on_error=lambda m: coach.status.config(text=m, fg=T.MUTED))
 
     # --- mises à jour de l'application
     def check_updates(self, manual=False):
@@ -786,6 +1153,8 @@ class App(tk.Tk):
     def _quit_for_update(self):
         if self.overlay:
             self.overlay.close()
+        if self.hotkey:
+            self.hotkey.stop()  # libère Ctrl+Maj+T pour la nouvelle version
         self.destroy()
 
     def _build_header(self):
@@ -852,9 +1221,11 @@ class App(tk.Tk):
     def refresh_icons(self):
         self.icons.clear()
         self.tabs["meta"].refresh(self.meta)
+        self.tabs["items"].refresh()
         self.tabs["coach"].rerender()
         if self.overlay:
             self.overlay.list.render()
+            self.overlay.items.render()
 
     def set_meta(self, meta):
         self.meta = meta

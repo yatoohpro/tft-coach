@@ -18,7 +18,7 @@ from . import paths
 DDRAGON = "https://ddragon.leagueoflegends.com"
 DDRAGON_FILES = ("tft-champion", "tft-trait", "tft-item", "tft-augments")
 CDRAGON_JSON = "https://raw.communitydragon.org/latest/cdragon/tft/fr_fr.json"
-INDEX_VERSION = 3  # à augmenter si le format d'assets.json change
+INDEX_VERSION = 4  # à augmenter si le format d'assets.json change
 CDRAGON_GAME = "https://raw.communitydragon.org/latest/game/"
 INDEX_FILE = paths.APP_DIR / "assets.json"
 ICON_DIR = paths.APP_DIR / "icons"
@@ -92,6 +92,27 @@ def cost(api: str) -> int | None:
     return i.get("cost") if i else None
 
 
+def recipes() -> tuple[list[str], dict[tuple[str, str], str]]:
+    """Recettes d'objets du set en cours : (composants, {(composant1, composant2): objet})."""
+    idx = _load()
+    entries = idx["entries"]
+    pool = idx.get("current_items") or [a for a in entries if a.startswith("TFT_Item_")]
+    table: dict[tuple[str, str], str] = {}
+    for api in pool:
+        r = entries.get(api, {}).get("recipe")
+        if r:
+            a, b = sorted(r)
+            table.setdefault((a, b), api)
+    order = ["BFSword", "RecurveBow", "NeedlesslyLargeRod", "TearOfTheGoddess", "ChainVest",
+             "NegatronCloak", "GiantsBelt", "SparringGloves", "Spatula", "FryingPan"]
+
+    def rank(c):
+        return next((i for i, o in enumerate(order) if c.endswith(o)), len(order)), c
+
+    comps = sorted({c for pair in table for c in pair}, key=rank)
+    return comps, table
+
+
 def comp_title(comp: dict) -> str:
     trait, carry = comp["key"]
     return f"{name(trait)} – {name(carry)}"
@@ -139,6 +160,8 @@ def entries_from_cdragon(data: dict) -> dict:
         if api:
             idx[api] = {"kind": "augment" if it.get("isAugment") else "item",
                         "name": it.get("name") or clean(api), "url": _cdragon_url(it.get("icon"))}
+            if it.get("composition") and len(it["composition"]) == 2:
+                idx[api]["recipe"] = it["composition"]
     return idx
 
 
@@ -165,7 +188,12 @@ def build_index(cdragon: dict | None = None, ddragon: dict | None = None,
                 ddragon_version: str = "") -> dict:
     """Fusionne les deux sources : Data Dragon (set en cours) l'emporte sur CommunityDragon."""
     idx = entries_from_cdragon(cdragon or {})
-    idx.update(entries_from_ddragon(ddragon or {}, ddragon_version))
+    for api, e in entries_from_ddragon(ddragon or {}, ddragon_version).items():
+        if "recipe" in idx.get(api, {}):  # Data Dragon n'a pas les recettes : on les garde
+            e["recipe"] = idx[api]["recipe"]
+        idx[api] = e
+    current_items = sorted(v["id"] for v in ((ddragon or {}).get("tft-item") or {})
+                           .get("data", {}).values() if v.get("id"))
 
     # alias : nom sans préfixe -> identifiant du set le plus récent (champions et synergies)
     alias: dict[str, str] = {}
@@ -175,7 +203,8 @@ def build_index(cdragon: dict | None = None, ddragon: dict | None = None,
         k = base_key(api)
         if k not in alias or _set_number(api) > _set_number(alias[k]):
             alias[k] = api
-    return {"version": INDEX_VERSION, "entries": idx, "alias": alias}
+    return {"version": INDEX_VERSION, "entries": idx, "alias": alias,
+            "current_items": current_items}
 
 
 def update_index(progress=lambda msg: None) -> None:

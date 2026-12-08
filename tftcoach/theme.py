@@ -336,3 +336,33 @@ class Entry(tk.Frame):
         self.show = show
         if not self._ph:
             self.entry.configure(show=show)
+
+
+class Tooltip:
+    """Petite bulle d'aide qui suit la souris."""
+
+    def __init__(self, root: tk.Misc):
+        self.root = root
+        self.win = None
+
+    def show(self, text: str, x: int, y: int):
+        if self.win is None:
+            self.win = tk.Toplevel(self.root)
+            self.win.overrideredirect(True)
+            self.win.attributes("-topmost", True)
+            self.label = tk.Label(self.win, bg=PANEL, fg=FG, font=FONTS["small"], justify="left",
+                                  padx=S(8), pady=S(4), highlightthickness=1,
+                                  highlightbackground=BORDER)
+            self.label.pack()
+        self.label.configure(text=text)
+        self.win.geometry(f"+{x + S(14)}+{y + S(14)}")
+        self.win.deiconify()
+        self.win.lift()
+
+    def hide(self):
+        if self.win is not None:
+            self.win.withdraw()
+
+    def attach(self, widget: tk.Misc, text_fn):
+        widget.bind("<Motion>", lambda e: self.show(text_fn(), e.x_root, e.y_root), add="+")
+        widget.bind("<Leave>", lambda e: self.hide(), add="+")

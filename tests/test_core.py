@@ -93,6 +93,36 @@ class AssetsTest(unittest.TestCase):
                          "Sniper – Jinx")
 
 
+class TrendTest(unittest.TestCase):
+    def test_trends(self):
+        meta = stats.analyse(make_matches())
+        prev = {"set": meta["set"], "generated_at": "hier",
+                "comps": [dict(c, score=c["score"] + 0.5) for c in meta["comps"][1:]]}
+        stats.apply_trends(meta, prev)
+        self.assertTrue(meta["comps"][0].get("new"))
+        self.assertAlmostEqual(meta["comps"][1]["trend"], 0.5, places=3)
+        self.assertEqual(meta["previous_update"], "hier")
+
+    def test_no_trend_across_sets(self):
+        meta = stats.analyse(make_matches())
+        stats.apply_trends(meta, {"set": 3, "comps": meta["comps"]})
+        self.assertNotIn("trend", meta["comps"][0])
+
+
+class GameWatchTest(unittest.TestCase):
+    def test_start_and_end(self):
+        from tftcoach.gamewatch import GameWatcher
+        events, now = [], [100.0]
+        w = GameWatcher(lambda: events.append("start"), lambda d: events.append(("end", d)),
+                        clock=lambda: now[0])
+        w.poll(False)
+        w.poll(True)
+        w.poll(True)
+        now[0] = 1900.0
+        w.poll(False)
+        self.assertEqual(events, ["start", ("end", 1800.0)])
+
+
 class UpdaterTest(unittest.TestCase):
     def test_versions(self):
         self.assertEqual(updater.parse_version("v0.10.2"), (0, 10, 2))
@@ -117,6 +147,9 @@ class AdviceTest(unittest.TestCase):
         self.assertEqual(s["games"], 10)
         self.assertIn("parties", advice.spoken_summary(s))
         self.assertTrue(games[0]["board"])
+        self.assertIn("Partie terminée", advice.spoken_game(games[0]))
+        rows = advice.comp_breakdown(games)
+        self.assertEqual(sum(r["games"] for r in rows), 10)
 
     def test_unknown_player(self):
         self.assertIsNone(advice.analyse_game(self.matches[0], "inconnu", self.meta))

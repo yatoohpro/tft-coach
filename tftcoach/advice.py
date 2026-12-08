@@ -68,9 +68,17 @@ def analyse_game(match: dict, puuid: str, meta: dict) -> dict | None:
         if near and o >= 0.5:
             comp = near
             comp_label = f"Proche de {comp_title(near)}"
-            tips.append(("compo", f"Ton plateau ressemblait à {comp_title(near)}, mais sans "
-                         f"son carry ({name(near['carry']['id'])}) ou sa synergie principale. "
-                         f"La version complète fait {near['avg_place']:.2f} de moyenne."))
+            msg = (f"Ton plateau ressemblait à {comp_title(near)}, mais sans son carry "
+                   f"({name(near['carry']['id'])}) ou sa synergie principale. ")
+            if near["avg_place"] > WEAK_COMP:
+                better, o2 = _closest(meta, units, exclude=near["key"])
+                msg += f"De toute façon, cette compo est faible en ce moment ({near['avg_place']:.2f})."
+                if better and o2 >= 0.3 and better["avg_place"] < near["avg_place"] - 0.3:
+                    msg += (f" Avec tes champions, {comp_title(better)} faisait mieux "
+                            f"({better['avg_place']:.2f}).")
+            else:
+                msg += f"La version complète fait {near['avg_place']:.2f} de moyenne."
+            tips.append(("compo", msg))
         elif near and place > 4:
             tips.append(("compo", f"Compo hors méta. La compo méta la plus proche de tes "
                          f"champions était {comp_title(near)} ({near['avg_place']:.2f})."))
@@ -127,6 +135,7 @@ def analyse_game(match: dict, puuid: str, meta: dict) -> dict | None:
         "augments": list(p.get("augments", []) or []),
         "tips": tips,
         "set": info.get("tft_set_number"),
+        "datetime": info.get("game_datetime"),
     }
 
 
@@ -167,3 +176,27 @@ def spoken_summary(s: dict) -> str:
     else:
         txt += "Pas de problème récurrent, continue comme ça."
     return txt
+
+
+def spoken_game(g: dict) -> str:
+    """Résumé vocal d'une seule partie, lu juste après la fin de la partie."""
+    p = g["placement"]
+    txt = f"Partie terminée : tu finis {'premier' if p == 1 else f'{p}e'}, avec {g['comp']}. "
+    if g["tips"]:
+        txt += " ".join(t for _cat, t in g["tips"][:2])
+    elif p <= 4:
+        txt += "Rien à redire, bien joué."
+    else:
+        txt += "Pas d'erreur évidente sur ton plateau final : regarde ton économie en milieu de partie."
+    return txt
+
+
+def comp_breakdown(games: list[dict]) -> list[dict]:
+    """Tes résultats par compo : parties, placement moyen, % de top 4 (les plus jouées d'abord)."""
+    by: dict[str, list[int]] = collections.defaultdict(list)
+    for g in games:
+        by[g["comp"]].append(g["placement"])
+    rows = [{"comp": c, "games": len(pl), "avg_place": round(sum(pl) / len(pl), 2),
+             "top4": round(sum(x <= 4 for x in pl) / len(pl) * 100)} for c, pl in by.items()]
+    rows.sort(key=lambda r: (-r["games"], r["avg_place"]))
+    return rows
