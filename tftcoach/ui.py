@@ -7,7 +7,7 @@ import tkinter as tk
 import webbrowser
 from tkinter import ttk
 
-from . import __version__, advice, assets, paths, stats
+from . import __version__, advice, assets, paths, stats, updater
 from . import theme as T
 from .riot import RiotClient, RiotError
 from .theme import FONTS, S
@@ -586,6 +586,18 @@ class SettingsTab(tk.Frame):
         head.pack(fill="x")
         label(head, image=app.icons.logo(36)).pack(side="left")
         label(head, f"  TFT Coach  v{__version__}", "title").pack(side="left")
+        upd = tk.Frame(c, bg=T.CARD)
+        upd.pack(fill="x", pady=(S(10), 0))
+        self.check_btn = T.Button(upd, "Rechercher des mises à jour",
+                                  lambda: app.check_updates(manual=True), small=True)
+        self.check_btn.pack(side="left")
+        self.auto_check = tk.BooleanVar(value=s.get("auto_update", True))
+        tk.Checkbutton(upd, text="Vérifier au démarrage", variable=self.auto_check,
+                       command=self._save_auto, bg=T.CARD, fg=T.FG, selectcolor=T.BG,
+                       activebackground=T.CARD, activeforeground=T.FG,
+                       font=FONTS["small"]).pack(side="left", padx=S(12))
+        self.update_status = label(c, "", "small", T.MUTED, anchor="w")
+        self.update_status.pack(fill="x", pady=(S(4), 0))
         label(c, f"Données : {paths.APP_DIR}", "small", T.MUTED, anchor="w").pack(
             fill="x", pady=(S(6), 0))
         self.disclaimer = label(c, RIOT_DISCLAIMER, "tiny", T.MUTED, anchor="w",
@@ -597,6 +609,10 @@ class SettingsTab(tk.Frame):
         outer.pack(fill="x", pady=(0, S(10)), padx=(0, S(4)))
         label(outer, title, "title", T.GOLD, anchor="w").pack(fill="x", pady=(0, S(8)))
         return outer
+
+    def _save_auto(self):
+        self.app.settings["auto_update"] = self.auto_check.get()
+        paths.save_settings(self.app.settings)
 
     def _toggle_key(self):
         self.shown = not self.shown
@@ -644,6 +660,55 @@ class SettingsTab(tk.Frame):
             self.bar["value"] = frac
 
 
+# ======================================================================== bandeau
+
+class UpdateBanner(tk.Frame):
+    """Bandeau sous l'en-tête : « Nouvelle version disponible »."""
+
+    def __init__(self, app: "App"):
+        super().__init__(app, bg="#2a2414", padx=S(16), pady=S(8))
+        self.app = app
+        self.info = None
+        self.text = label(self, "", "body", T.FG, bg="#2a2414", anchor="w")
+        self.text.pack(side="left", fill="x", expand=True)
+        self.later = T.Button(self, "Plus tard", self.hide, small=True)
+        self.later.pack(side="right")
+        self.go = T.Button(self, "Mettre à jour", lambda: app.install_update(self.info),
+                           primary=True, small=True)
+        self.go.pack(side="right", padx=S(8))
+
+    def offer(self, info):
+        self.info = info
+        action = "Mettre à jour" if updater.can_self_update() else "Télécharger"
+        self.go.configure(text=action)
+        self.go.set_enabled(True)
+        self.later.set_enabled(True)
+        self.text.config(text=f"✨  TFT Coach {info['version']} est disponible "
+                              f"(tu as la {__version__}).", fg=T.FG)
+        if not self.winfo_ismapped():
+            self.pack(fill="x", after=self.app.header_line)
+
+    def downloading(self):
+        self.go.set_enabled(False)
+        self.later.set_enabled(False)
+        self.text.config(text="Téléchargement de la mise à jour… 0 %")
+
+    def progress(self, frac):
+        self.text.config(text=f"Téléchargement de la mise à jour… {frac:.0%}")
+        if frac >= 1:
+            self.text.config(text="Installation… l'application va redémarrer.")
+
+    def failed(self, msg):
+        self.text.config(text=f"Mise à jour impossible : {msg}", fg=T.BAD)
+        self.go.configure(text="Ouvrir GitHub")
+        self.go.command = lambda: webbrowser.open(self.info["page"])
+        self.go.set_enabled(True)
+        self.later.set_enabled(True)
+
+    def hide(self):
+        self.pack_forget()
+
+
 # ========================================================================== appli
 
 class App(tk.Tk):
@@ -665,6 +730,7 @@ class App(tk.Tk):
         self._q: queue.Queue = queue.Queue()
 
         self._build_header()
+        self.banner = UpdateBanner(self)
         self.body = tk.Frame(self, bg=T.BG)
         self.body.pack(fill="both", expand=True)
         self.tabs = {"meta": MetaTab(self.body, self), "coach": CoachTab(self.body, self),
@@ -674,6 +740,48 @@ class App(tk.Tk):
         self.tabs["meta"].refresh(self.meta)
         self.after(100, self._poll)
         self.after(300, self._ensure_assets)
+        self.after(3000, updater.cleanup_old)
+        self.after(15000, updater.cleanup_old)
+        if self.settings.get("auto_update", True):
+            self.after(2000, self.check_updates)
+
+    # --- mises à jour de l'application
+    def check_updates(self, manual=False):
+        st = self.tabs["settings"].update_status
+        if manual:
+            st.config(text="Recherche…", fg=T.MUTED)
+
+        def done(info):
+            if info:
+                st.config(text=f"Version {info['version']} disponible.", fg=T.GOLD)
+                self.banner.offer(info)
+            elif manual:
+                st.config(text=f"Tu as déjà la dernière version (v{__version__}).", fg=T.GOOD)
+
+        def error(msg):
+            if manual:
+                st.config(text=msg, fg=T.BAD)
+
+        self.run_job(lambda log: updater.check(), on_log=lambda *a: None, on_done=done,
+                     on_error=error)
+
+    def install_update(self, info):
+        if not updater.can_self_update():
+            webbrowser.open(info["page"])
+            return
+        self.banner.downloading()
+
+        def job(log):
+            new_exe = updater.download(info, progress=lambda f: log(f))
+            updater.install_and_restart(new_exe)
+
+        self.run_job(job, on_log=self.banner.progress, on_done=lambda _r: self._quit_for_update(),
+                     on_error=self.banner.failed)
+
+    def _quit_for_update(self):
+        if self.overlay:
+            self.overlay.close()
+        self.destroy()
 
     def _build_header(self):
         bar = tk.Frame(self, bg=T.PANEL, padx=S(16), pady=S(10))
@@ -689,7 +797,8 @@ class App(tk.Tk):
             b.bind("<Enter>", lambda e, k=key, w=b: k != self.current and w.config(fg=T.FG))
             b.bind("<Leave>", lambda e, k=key, w=b: k != self.current and w.config(fg=T.MUTED))
             self.tab_buttons[key] = b
-        tk.Frame(self, bg=T.BORDER, height=1).pack(fill="x")
+        self.header_line = tk.Frame(self, bg=T.BORDER, height=1)
+        self.header_line.pack(fill="x")
 
     def show_tab(self, key):
         if self.current:
@@ -707,7 +816,7 @@ class App(tk.Tk):
         def worker():
             try:
                 result = fn(log)
-            except (RiotError, ValueError) as e:
+            except (RiotError, ValueError, updater.UpdateError) as e:
                 self._q.put((on_error, (str(e),)))
             except Exception as e:  # erreur inattendue : on l'affiche plutôt que planter
                 self._q.put((on_error, (f"{type(e).__name__} : {e}",)))

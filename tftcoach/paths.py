@@ -24,7 +24,8 @@ DEFAULTS = {
     "players": 60,
     "matches": 400,
     "coach_games": 10,
-    "overlay_geometry": "330x560+40+120",
+    "overlay_geometry": "",
+    "auto_update": True,
 }
 
 

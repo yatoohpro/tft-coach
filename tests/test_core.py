@@ -1,6 +1,6 @@
 import unittest
 
-from tftcoach import advice, assets, stats
+from tftcoach import advice, assets, stats, updater
 from tests.fake_data import make_matches
 
 
@@ -70,6 +70,18 @@ class AssetsTest(unittest.TestCase):
         self.assertEqual(assets.name("TFT16_Inconnu"), "Inconnu")
         self.assertEqual(assets.comp_title({"key": ["TFT16_Sniper", "TFT16_Jinx"]}),
                          "Sniper – Jinx")
+
+
+class UpdaterTest(unittest.TestCase):
+    def test_versions(self):
+        self.assertEqual(updater.parse_version("v0.10.2"), (0, 10, 2))
+        self.assertTrue(updater.is_newer("v0.10.0", "0.9.9"))
+        self.assertTrue(updater.is_newer("0.3.0", "0.2.0"))
+        self.assertFalse(updater.is_newer("v0.2.0", "0.2.0"))
+        self.assertFalse(updater.is_newer("0.1.9", "0.2.0"))
+
+    def test_not_frozen_in_tests(self):
+        self.assertFalse(updater.can_self_update())
 
 
 class AdviceTest(unittest.TestCase):

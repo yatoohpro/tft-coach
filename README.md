@@ -44,6 +44,13 @@ avant de distribuer l'application.
 
 Les réglages et les données sont dans `%APPDATA%\TFTCoach`.
 
+## Mises à jour
+
+Pas besoin de réinstaller : au démarrage, TFT Coach vérifie s'il existe une nouvelle version
+sur GitHub. Si oui, un bandeau propose **Mettre à jour** : l'application télécharge la
+nouvelle version, se remplace et redémarre toute seule. Tes réglages et tes stats sont gardés.
+La vérification peut être désactivée dans **Paramètres → À propos**.
+
 ## Développement
 
 Python 3.11 ou plus récent.
